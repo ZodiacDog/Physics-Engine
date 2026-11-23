@@ -296,7 +296,8 @@ runner.test('World: Simple Collision Response', () => {
   const ground = new RigidBody({
     position: new Vec2(0, 100),
     isStatic: true,
-    shape: new BoxShape(200, 20)
+    shape: new BoxShape(200, 20),
+    restitution: 0
   });
   world.addBody(ground);
   
@@ -436,15 +437,24 @@ runner.test('Integration: Restitution Test', () => {
   world.addBody(ball);
   
   const initialHeight = ball.position.y;
-  
-  // Let ball fall and bounce
+  let lowestAfterBounce = Infinity;
+  let reachedGround = false;
+
+  // Let the ball fall and bounce. Y increases downward, so the apex of
+  // the bounce is the smallest y after the ball has reached the ground.
   for (let i = 0; i < 240; i++) {
     world.step(1 / 60);
+    if (ball.position.y > 400) {
+      reachedGround = true;
+    }
+    if (reachedGround) {
+      lowestAfterBounce = Math.min(lowestAfterBounce, ball.position.y);
+    }
   }
-  
-  // With perfect restitution, ball should return close to initial height
-  // (Some energy loss is expected due to numerical integration)
-  runner.assertTrue(Math.abs(ball.position.y - initialHeight) < 50, 
+
+  runner.assertTrue(reachedGround, 'ball fell to the ground');
+  // Some energy loss is expected due to numerical integration and damping.
+  runner.assertTrue(Math.abs(lowestAfterBounce - initialHeight) < 50,
     'ball bounced back with restitution');
 });
 
@@ -468,8 +478,9 @@ runner.test('Integration: Sleeping System', () => {
   });
   world.addBody(box);
   
-  // Simulate until box settles
-  for (let i = 0; i < 300; i++) {
+  // Simulate until the box settles and the sleep timer (0.5 s) elapses.
+  // With the default restitution of 0.5 the first bounces take a few seconds.
+  for (let i = 0; i < 600; i++) {
     world.step(1 / 60);
   }
   

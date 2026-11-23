@@ -1,8 +1,8 @@
 /**
  * Advanced Bare-Bones Physics Engine
- * Production-ready 2D/3D physics simulation
- * @author ML Innovations
- * @version 1.0.0
+ * 2D rigid-body physics (circles and boxes). Not a 3D engine.
+ * @author ML Innovations Research Lab (Michael L. McKnight)
+ * @version 1.0.1
  */
 
 // ============================================================================
@@ -62,6 +62,8 @@ class Vec2 {
 // ============================================================================
 
 class RigidBody {
+  static _nextId = 1;
+
   constructor(options = {}) {
     // Position and orientation
     this.position = options.position || new Vec2(0, 0);
@@ -97,6 +99,7 @@ class RigidBody {
     
     // User data
     this.userData = options.userData || {};
+    this.id = options.id !== undefined ? options.id : RigidBody._nextId++;
     
     // Update static bodies
     if (this.isStatic) {
@@ -104,6 +107,14 @@ class RigidBody {
       this.inverseInertia = 0;
       this.velocity = new Vec2(0, 0);
       this.angularVelocity = 0;
+    } else if (this.shape && typeof this.shape.computeMassProperties === 'function'
+               && options.inertia === undefined) {
+      // Scale the shape's unit-density inertia to the requested mass.
+      const unit = this.shape.computeMassProperties(1);
+      if (unit.mass > 0) {
+        this.inertia = unit.inertia * (this.mass / unit.mass);
+        this.inverseInertia = this.inertia > 0 ? 1 / this.inertia : 0;
+      }
     }
   }
 
@@ -143,7 +154,7 @@ class RigidBody {
     
     if (velSq < this.sleepThreshold && angVelSq < this.sleepThreshold) {
       this.sleepTimer += dt;
-      if (this.sleepTimer > 0.5) {
+      if (this.sleepTimer >= 0.5) {
         this.isSleeping = true;
         this.velocity = new Vec2(0, 0);
         this.angularVelocity = 0;
@@ -155,6 +166,7 @@ class RigidBody {
   }
 
   wakeUp() {
+    if (!this.isSleeping) return;
     this.isSleeping = false;
     this.sleepTimer = 0;
   }
@@ -356,29 +368,33 @@ class CollisionDetector {
   static circleVsBox(circle, box) {
     const vertices = box.shape.getVertices(box);
     const closestPoint = this.findClosestPointOnBox(circle.position, vertices);
-    
-    const normal = circle.position.sub(closestPoint);
-    const distSq = normal.lengthSq();
+    const inside = this.pointInConvexPolygon(circle.position, vertices);
     const radius = circle.shape.radius;
-    
-    if (distSq >= radius * radius) {
+    const delta = circle.position.sub(closestPoint);
+    const dist = Math.sqrt(delta.lengthSq());
+
+    // Manifold normal is from A (circle) toward B (box) so the impulse
+    // on the circle is -normal and pushes it out of the box.
+    const manifold = new Manifold(circle, box);
+
+    if (inside) {
+      if (dist > 0) {
+        manifold.normal = delta.scale(1 / dist);
+      } else {
+        manifold.normal = new Vec2(0, 1);
+      }
+      manifold.penetration = radius + dist;
+      manifold.contacts = [closestPoint];
+      return manifold;
+    }
+
+    if (dist === 0 || dist >= radius) {
       return null;
     }
-    
-    const dist = Math.sqrt(distSq);
-    const manifold = new Manifold(circle, box);
-    
-    if (dist > 0) {
-      manifold.normal = normal.scale(1 / dist);
-      manifold.penetration = radius - dist;
-    } else {
-      // Circle center inside box
-      manifold.normal = new Vec2(0, 1);
-      manifold.penetration = radius;
-    }
-    
+
+    manifold.normal = delta.scale(-1 / dist);
+    manifold.penetration = radius - dist;
     manifold.contacts = [closestPoint];
-    
     return manifold;
   }
 
@@ -430,20 +446,67 @@ class CollisionDetector {
     return a.add(ab.scale(t));
   }
 
-  static findContactPoints(verticesA, verticesB, normal) {
-    // Simplified contact point generation
-    // For production, implement clipping algorithm
-    const contacts = [];
-    
-    for (const v of verticesA) {
-      for (const w of verticesB) {
-        if (v.sub(w).lengthSq() < 0.01) {
-          contacts.push(v.add(w).scale(0.5));
-        }
+  static pointInConvexPolygon(point, vertices, slop = 0.05) {
+    const n = vertices.length;
+    for (let i = 0; i < n; i++) {
+      const a = vertices[i];
+      const b = vertices[(i + 1) % n];
+      const edge = b.sub(a);
+      const toP = point.sub(a);
+      const edgeLen = edge.length();
+      if (edgeLen === 0) continue;
+      // Vertices are stored counter-clockwise in math coordinates.
+      if (edge.cross(toP) < -slop * edgeLen) {
+        return false;
       }
     }
-    
-    return contacts.length > 0 ? contacts : [verticesA[0]];
+    return true;
+  }
+
+  static findContactPoints(verticesA, verticesB, normal) {
+    const contacts = [];
+
+    for (const v of verticesA) {
+      if (this.pointInConvexPolygon(v, verticesB)) {
+        contacts.push(v);
+      }
+    }
+    for (const w of verticesB) {
+      if (this.pointInConvexPolygon(w, verticesA)) {
+        contacts.push(w);
+      }
+    }
+    if (contacts.length > 0) {
+      return contacts;
+    }
+
+    // Fallback: closest points between the two outlines.
+    let bestDist = Infinity;
+    let bestA = verticesA[0];
+    let bestB = verticesB[0];
+    const consider = (pa, pb) => {
+      const d = pa.sub(pb).lengthSq();
+      if (d < bestDist) {
+        bestDist = d;
+        bestA = pa;
+        bestB = pb;
+      }
+    };
+    for (let i = 0; i < verticesA.length; i++) {
+      const a1 = verticesA[i];
+      const a2 = verticesA[(i + 1) % verticesA.length];
+      for (const w of verticesB) {
+        consider(this.closestPointOnSegment(w, a1, a2), w);
+      }
+    }
+    for (let j = 0; j < verticesB.length; j++) {
+      const b1 = verticesB[j];
+      const b2 = verticesB[(j + 1) % verticesB.length];
+      for (const v of verticesA) {
+        consider(v, this.closestPointOnSegment(v, b1, b2));
+      }
+    }
+    return [bestA.add(bestB).scale(0.5)];
   }
 }
 
@@ -516,19 +579,22 @@ class SpatialHash {
 // ============================================================================
 
 class ContactSolver {
-  constructor(manifold, dt) {
+  constructor(manifold, dt, restitutionThreshold = 1.0) {
     this.manifold = manifold;
     this.dt = dt;
+    this.restitutionThreshold = restitutionThreshold;
     this.contactCount = manifold.contacts.length;
     this.normalImpulses = new Array(this.contactCount).fill(0);
     this.tangentImpulses = new Array(this.contactCount).fill(0);
+    this.velocityBias = new Array(this.contactCount).fill(0);
   }
 
   preSolve() {
     const bodyA = this.manifold.bodyA;
     const bodyB = this.manifold.bodyB;
+    const restitution = Math.max(bodyA.restitution, bodyB.restitution);
+    const restitutionThreshold = this.restitutionThreshold;
     
-    // Calculate relative velocity and apply restitution
     for (let i = 0; i < this.contactCount; i++) {
       const contact = this.manifold.contacts[i];
       const velA = bodyA.getVelocityAtPoint(contact);
@@ -536,6 +602,13 @@ class ContactSolver {
       const relVel = velB.sub(velA);
       
       const normalVel = relVel.dot(this.manifold.normal);
+      // Restitution bias is computed once from the incoming speed so later
+      // solver iterations do not cancel the bounce.
+      if (normalVel < -restitutionThreshold) {
+        this.velocityBias[i] = -restitution * normalVel;
+      } else {
+        this.velocityBias[i] = 0;
+      }
       
       // Apply cached impulses (warm starting)
       const impulse = this.manifold.normal.scale(this.normalImpulses[i]);
@@ -574,8 +647,10 @@ class ContactSolver {
         rBCrossN * rBCrossN * bodyB.inverseInertia;
       
       if (effectiveMass === 0) continue;
-      
-      let lambda = -(normalVel + restitution * normalVel) / effectiveMass;
+
+      // Bounce only when approaching fast enough; otherwise settle (e = 0).
+      const restitutionThreshold = this.restitutionThreshold;
+      let lambda = -(normalVel - this.velocityBias[i]) / effectiveMass;
       
       const oldImpulse = this.normalImpulses[i];
       this.normalImpulses[i] = Math.max(oldImpulse + lambda, 0);
@@ -670,15 +745,16 @@ class PhysicsWorld {
     const checked = new Set();
     
     for (const body of this.bodies) {
-      if (!body.shape || body.isSleeping) continue;
+      if (!body.shape) continue;
       
       const candidates = this.spatialHash.query(body);
       
       for (const other of candidates) {
-        if (body === other || other.isSleeping) continue;
+        if (body === other) continue;
+        if (body.isSleeping && other.isSleeping) continue;
         if (body.isStatic && other.isStatic) continue;
         
-        const pairKey = body < other ? `${body}_${other}` : `${other}_${body}`;
+        const pairKey = body.id < other.id ? `${body.id}:${other.id}` : `${other.id}:${body.id}`;
         if (checked.has(pairKey)) continue;
         checked.add(pairKey);
         
@@ -689,11 +765,18 @@ class PhysicsWorld {
     // Narrow phase collision detection
     this.contacts = [];
     for (const [bodyA, bodyB] of this.collisionPairs) {
+      const aInactive = bodyA.isStatic || bodyA.isSleeping;
+      const bInactive = bodyB.isStatic || bodyB.isSleeping;
+      // A sleeping body resting on static geometry must stay asleep.
+      if (aInactive && bInactive) continue;
+
       const manifold = CollisionDetector.detect(bodyA, bodyB);
       if (manifold) {
         this.contacts.push(manifold);
-        bodyA.wakeUp();
-        bodyB.wakeUp();
+        const aMoving = !bodyA.isStatic && !bodyA.isSleeping;
+        const bMoving = !bodyB.isStatic && !bodyB.isSleeping;
+        if (bodyA.isSleeping && bMoving) bodyA.wakeUp();
+        if (bodyB.isSleeping && aMoving) bodyB.wakeUp();
       }
     }
     
@@ -718,7 +801,8 @@ class PhysicsWorld {
     }
     
     // Initialize contact solvers
-    const solvers = this.contacts.map(manifold => new ContactSolver(manifold, dt));
+    const restThreshold = Math.max(1.0, 2 * this.gravity.length() * dt);
+    const solvers = this.contacts.map(manifold => new ContactSolver(manifold, dt, restThreshold));
     
     // Pre-solve (warm starting)
     for (const solver of solvers) {
@@ -741,7 +825,7 @@ class PhysicsWorld {
     }
     
     // Position correction (Baumgarte stabilization)
-    const correctionFactor = 0.2;
+    const correctionFactor = 0.4;
     const slop = 0.01;
     
     for (const manifold of this.contacts) {

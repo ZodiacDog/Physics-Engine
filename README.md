@@ -1,6 +1,6 @@
 # Advanced Bare-Bones Physics Engine
 
-A production-ready 2D physics engine for game development. Lightweight, efficient, and feature-complete.
+A 2D rigid-body physics engine (circles and boxes) for game experiments and prototypes. This repository is 2D only; 3D is listed under future extensions, not as a shipped feature.
 
 ## Features
 
@@ -410,7 +410,7 @@ MIT License - Use freely in your games, commercial or otherwise.
 
 ## Contributing
 
-This is a production-ready foundation. Extend it with:
+This is a 2D foundation. It can be extended with:
 - More shape types (polygons, capsules)
 - 3D physics
 - Fluid simulation
@@ -419,5 +419,10 @@ This is a production-ready foundation. Extend it with:
 
 ## Credits
 
-Built by ML aka ZodiacDog
-Physics algorithms based on industry-standard methods: Sequential Impulse, SAT, Spatial Hashing
+Built by ML Innovations Research Lab (Michael L. McKnight), Pheba, Mississippi.
+
+Email: ml.innovation.research.lab@gmail.com
+
+Repository: https://github.com/ZodiacDog/Physics-Engine
+
+Physics algorithms based on industry-standard methods: Sequential Impulse, SAT, Spatial Hashing.
