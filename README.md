@@ -15,6 +15,12 @@ A 2D rigid-body physics engine (circles and boxes) for game experiments and prot
 
 ## Quick Start
 
+Clone this repo (or `npm` is not required — it is a single `PhysicsEngine.js` file). Open `demo.html` in a browser, or run the unit tests:
+
+```bash
+node tests.js
+```
+
 ### Basic Setup
 
 ```javascript
