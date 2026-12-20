@@ -427,6 +427,8 @@ This is a 2D foundation. It can be extended with:
 
 Built by ML Innovations Research Lab (Michael L. McKnight), Pheba, Mississippi.
 
+Contributor: **Korg** (AI assistant, Grok Bot). See [AUTHORS.md](AUTHORS.md).
+
 Email: ml.innovations.research.lab@gmail.com
 
 Repository: https://github.com/ZodiacDog/Physics-Engine
